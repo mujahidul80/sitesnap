@@ -245,6 +245,8 @@ export default function App() {
                   <option value={1}>1 (Single page)</option>
                   <option value={2}>2 (Direct links)</option>
                   <option value={3}>3 (Deep crawl)</option>
+                  <option value={5}>5 (Very deep)</option>
+                  <option value={10}>10 (Full site + sitemap)</option>
                 </select>
               </label>
 
@@ -253,11 +255,11 @@ export default function App() {
                 <input
                   type="number"
                   min={1}
-                  max={30}
+                  max={1000}
                   value={maxPages}
                   onChange={(e) => setMaxPages(e.target.value)}
                   disabled={isRunning}
-                  className="w-16 rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-slate-200 focus:border-indigo-500 focus:outline-none"
+                  className="w-20 rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-slate-200 focus:border-indigo-500 focus:outline-none"
                 />
               </label>
 

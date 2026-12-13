@@ -35,6 +35,8 @@ export function createJob({ url, depth, maxPages, sameDomainOnly }) {
     error: null,
     createdAt: Date.now(),
     subscribers: new Set(),
+    lastBroadcastAt: 0,
+    broadcastTimer: null,
   };
 
   jobs.set(jobId, job);
@@ -93,7 +95,8 @@ export function unsubscribeJob(jobId, res) {
   job.subscribers.delete(res);
 }
 
-function broadcastJob(job) {
+function sendSnapshot(job) {
+  job.lastBroadcastAt = Date.now();
   const payload = `data: ${JSON.stringify(serializeJob(job))}\n\n`;
   for (const res of job.subscribers) {
     try {
@@ -101,6 +104,31 @@ function broadcastJob(job) {
     } catch {
       job.subscribers.delete(res);
     }
+  }
+}
+
+function broadcastJob(job) {
+  if (job.status === 'completed' || job.status === 'error') {
+    if (job.broadcastTimer) {
+      clearTimeout(job.broadcastTimer);
+      job.broadcastTimer = null;
+    }
+    sendSnapshot(job);
+    return;
+  }
+
+  const elapsed = Date.now() - job.lastBroadcastAt;
+  if (elapsed >= 200) {
+    if (job.broadcastTimer) {
+      clearTimeout(job.broadcastTimer);
+      job.broadcastTimer = null;
+    }
+    sendSnapshot(job);
+  } else if (!job.broadcastTimer) {
+    job.broadcastTimer = setTimeout(() => {
+      job.broadcastTimer = null;
+      sendSnapshot(job);
+    }, 200 - elapsed);
   }
 }
 

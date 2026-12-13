@@ -8,8 +8,10 @@ import { safeFetch, validatePublicUrl } from '../utils/ssrf.js';
 import { addJobWarning, buildFileTree, updateJob } from './jobManager.js';
 
 const MAX_ASSET_BYTES = 15 * 1024 * 1024; // 15 MB per asset
-const PAGE_TIMEOUT_MS = 25000;
-const ASSET_CONCURRENCY = 6;
+const PAGE_TIMEOUT_MS = 18000;
+const NETWORK_IDLE_WAIT_MS = 6000;
+const PAGE_CONCURRENCY = 5;
+const ASSET_CONCURRENCY = 10;
 
 const MIME_TO_EXT = {
   'text/css': '.css',
@@ -57,7 +59,6 @@ function normalizePageUrl(rawUrl, baseUrl) {
     const u = new URL(rawUrl, baseUrl);
     if (u.protocol !== 'http:' && u.protocol !== 'https:') return null;
     u.hash = '';
-    // Normalize trailing slash on non-root paths? Keep as-is except empty pathname -> /
     if (!u.pathname) u.pathname = '/';
     return u.toString();
   } catch {
@@ -154,6 +155,49 @@ function isSkippableRef(ref) {
 }
 
 /**
+ * Fetches sitemap.xml (and nested sitemaps up to 1 level) to discover deep URLs fast.
+ */
+async function discoverSitemapUrls(origin, maxUrls) {
+  const discovered = [];
+  const seen = new Set();
+
+  async function parseSitemap(sitemapUrl, depth = 0) {
+    if (discovered.length >= maxUrls || depth > 1) return;
+    try {
+      const res = await safeFetch(sitemapUrl, { timeoutMs: 6000 });
+      if (!res.ok) return;
+      const xml = await res.text();
+      const $ = cheerio.load(xml, { xmlMode: true });
+
+      const subSitemaps = [];
+      $('sitemap > loc').each((_, el) => {
+        const loc = $(el).text().trim();
+        if (loc) subSitemaps.push(loc);
+      });
+
+      $('url > loc').each((_, el) => {
+        if (discovered.length >= maxUrls) return false;
+        const loc = $(el).text().trim();
+        if (loc && !seen.has(loc)) {
+          seen.add(loc);
+          discovered.push(loc);
+        }
+      });
+
+      for (const sub of subSitemaps.slice(0, 10)) {
+        if (discovered.length >= maxUrls) break;
+        await parseSitemap(sub, depth + 1);
+      }
+    } catch {
+      // Sitemap optional; ignore errors
+    }
+  }
+
+  await parseSitemap(`${origin}/sitemap.xml`, 0);
+  return discovered;
+}
+
+/**
  * Simple concurrency limiter for asset downloads.
  */
 async function mapWithConcurrency(items, limit, fn) {
@@ -213,10 +257,6 @@ export async function runCloneJob(job) {
     await fs.writeFile(fullPath, content);
   }
 
-  /**
-   * Downloads an asset (if not already downloaded), recursively processes CSS
-   * @import and url() references, and returns its localPath or null on failure.
-   */
   async function downloadAsset(rawUrl, hintType = 'auto', cssDepth = 0) {
     let canonical;
     try {
@@ -236,7 +276,7 @@ export async function runCloneJob(job) {
 
     const promise = (async () => {
       try {
-        const res = await safeFetch(canonical, { timeoutMs: 15000 });
+        const res = await safeFetch(canonical, { timeoutMs: 12000 });
         if (!res.ok) return null;
 
         const contentLength = Number(res.headers.get('content-length') || 0);
@@ -285,12 +325,7 @@ export async function runCloneJob(job) {
     return promise;
   }
 
-  /**
-   * Finds @import and url(...) in CSS text, downloads referenced assets,
-   * and rewrites paths relative to ownerLocalPath.
-   */
   async function processCssText(cssText, baseUrl, ownerLocalPath, cssDepth = 0) {
-    // 1. Handle @import "..." or @import url(...)
     const importRegex = /@import\s+(?:url\(\s*(['"]?)([^)'"]+)\1\s*\)|(['"])([^'"]+)\3)([^;]*);/gi;
     const importMatches = [...cssText.matchAll(importRegex)];
     const importReplacements = new Map();
@@ -316,7 +351,6 @@ export async function runCloneJob(job) {
       updated = updated.split(orig).join(repl);
     }
 
-    // 2. Handle url(...)
     const urlRegex = /url\(\s*(['"]?)([^)'"]+)\1\s*\)/gi;
     const urlMatches = [...updated.matchAll(urlRegex)];
     const urlReplacements = new Map();
@@ -352,11 +386,10 @@ export async function runCloneJob(job) {
       step: 'Validating target URL and checking robots.txt...',
     });
 
-    // 1. Validate root URL (SSRF check)
     const parsedStart = await validatePublicUrl(startUrl);
     const normalizedStart = normalizePageUrl(parsedStart.toString());
+    const startHost = parsedStart.hostname.toLowerCase();
 
-    // 2. Check robots.txt for root URL
     const rootRobots = await robots.isAllowed(normalizedStart);
     if (!rootRobots.allowed) {
       throw new Error(
@@ -364,7 +397,6 @@ export async function runCloneJob(job) {
       );
     }
 
-    // Prepare output directories
     await fs.mkdir(outputDir, { recursive: true });
     for (const dir of ['pages', 'css', 'js', 'images', 'fonts']) {
       await fs.mkdir(path.join(outputDir, dir), { recursive: true });
@@ -375,13 +407,17 @@ export async function runCloneJob(job) {
 
     const context = await browser.newContext({
       userAgent:
-        'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36 SiteCloner/1.0',
+        'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36 SiteSnap/1.0',
       viewport: { width: 1440, height: 900 },
     });
 
-    // Block SSRF targets inside Playwright requests
+    // Block SSRF targets and heavy media streams inside Playwright
     await context.route('**/*', async (route) => {
-      const reqUrl = route.request().url();
+      const req = route.request();
+      const reqUrl = req.url();
+      if (req.resourceType() === 'media') {
+        return route.abort();
+      }
       if (reqUrl.startsWith('http://') || reqUrl.startsWith('https://')) {
         const safe = await isHostSafe(reqUrl);
         if (!safe) {
@@ -392,32 +428,53 @@ export async function runCloneJob(job) {
     });
 
     const queue = [{ url: normalizedStart, depth: 1 }];
-    const visited = new Set();
     const enqueued = new Set([normalizedStart]);
     const usedPagePaths = new Set(['index.html']);
-    const crawledPages = []; // { url, localPath, title, html }
+    const crawledPages = []; // lightweight metadata: { url, finalUrl, localPath, title }
     const pageUrlToLocalPath = new Map();
+    let activeWorkers = 0;
+    let fatalRootError = null;
 
-    while (queue.length > 0 && crawledPages.length < maxPages) {
-      const item = queue.shift();
-      if (visited.has(item.url)) continue;
-      visited.add(item.url);
+    function maybeEnqueueLink(rawHref, baseUrl, nextDepth) {
+      if (enqueued.size >= maxPages * 3) return; // cap queue growth on huge sites
+      if (isSkippableRef(rawHref)) return;
+      const nextUrl = normalizePageUrl(rawHref, baseUrl);
+      if (!nextUrl || enqueued.has(nextUrl)) return;
 
-      // Check robots.txt for sub-pages
-      if (crawledPages.length > 0) {
+      const nextHost = new URL(nextUrl).hostname.toLowerCase();
+      if (sameDomainOnly && nextHost !== startHost) return;
+
+      const ext = path.posix.extname(new URL(nextUrl).pathname).toLowerCase();
+      if (
+        ext &&
+        !['.html', '.htm', '.php', '.asp', '.aspx', '.jsp', ''].includes(ext)
+      ) {
+        return;
+      }
+
+      enqueued.add(nextUrl);
+      queue.push({ url: nextUrl, depth: nextDepth });
+    }
+
+    // Seed from sitemap.xml on deeper crawls so large sites are discovered fast
+    if (maxDepth >= 3 && maxPages > 10) {
+      updateJob(jobId, { step: 'Checking sitemap.xml for additional pages...' });
+      const sitemapUrls = await discoverSitemapUrls(parsedStart.origin, maxPages);
+      for (const sUrl of sitemapUrls) {
+        maybeEnqueueLink(sUrl, parsedStart.origin, 2);
+      }
+    }
+
+    async function processPageItem(item, isRootPage) {
+      if (crawledPages.length >= maxPages) return;
+
+      if (!isRootPage) {
         const check = await robots.isAllowed(item.url);
         if (!check.allowed) {
           addJobWarning(jobId, check.reason);
-          continue;
+          return;
         }
       }
-
-      const pageNum = crawledPages.length + 1;
-      updateJob(jobId, {
-        step: `Fetching page ${pageNum}/${maxPages}: ${item.url}`,
-        currentPage: pageNum,
-        totalPages: Math.min(maxPages, crawledPages.length + queue.length + 1),
-      });
 
       const page = await context.newPage();
       let renderedHtml = '';
@@ -425,93 +482,71 @@ export async function runCloneJob(job) {
       let pageTitle = '';
 
       try {
-        try {
-          await page.goto(item.url, {
-            waitUntil: 'networkidle',
-            timeout: PAGE_TIMEOUT_MS,
-          });
-        } catch (navErr) {
-          // If networkidle timed out, check if DOM loaded anyway
-          const hasBody = await page
-            .evaluate(() => Boolean(document.body && document.body.innerHTML.trim()))
-            .catch(() => false);
-          if (!hasBody) {
-            throw navErr;
-          }
-          addJobWarning(
-            jobId,
-            `Page "${item.url}" did not reach full network idle; captured after initial render.`
-          );
-        }
+        await page.goto(item.url, {
+          waitUntil: 'domcontentloaded',
+          timeout: PAGE_TIMEOUT_MS,
+        });
+        await page
+          .waitForLoadState('networkidle', { timeout: NETWORK_IDLE_WAIT_MS })
+          .catch(() => {});
 
         finalUrl = page.url();
         if (!(await isHostSafe(finalUrl))) {
           throw new Error(`Redirected to blocked internal address: ${finalUrl}`);
         }
 
-        // Small settle wait for late-hydrating SPAs
-        await page.waitForTimeout(400);
+        await page.waitForTimeout(150);
         renderedHtml = await page.content();
-        pageTitle = (await page.title()) || new URL(finalUrl).pathname || 'Untitled';
+        pageTitle =
+          (await page.title()) || new URL(finalUrl).pathname || 'Untitled';
       } catch (pageErr) {
-        if (crawledPages.length === 0) {
-          throw new Error(`Failed to load ${item.url}: ${pageErr.message}`);
+        await page.close().catch(() => {});
+        if (isRootPage) {
+          fatalRootError = new Error(
+            `Failed to load ${item.url}: ${pageErr.message}`
+          );
+          return;
         }
         addJobWarning(jobId, `Skipped "${item.url}": ${pageErr.message}`);
-        await page.close().catch(() => {});
-        continue;
+        return;
       }
 
       await page.close().catch(() => {});
 
-      const isRoot = crawledPages.length === 0;
-      const localPath = makePageLocalPath(item.url, isRoot, usedPagePaths);
+      if (crawledPages.length >= maxPages) return;
+
+      // Reserve slot & localPath synchronously
+      const localPath = makePageLocalPath(item.url, isRootPage, usedPagePaths);
+      const pageMeta = {
+        url: item.url,
+        finalUrl,
+        localPath,
+        title: pageTitle,
+      };
+      crawledPages.push(pageMeta);
       pageUrlToLocalPath.set(item.url, localPath);
       const normFinal = normalizePageUrl(finalUrl);
       if (normFinal) {
         pageUrlToLocalPath.set(normFinal, localPath);
       }
 
-      const $ = cheerio.load(renderedHtml);
+      updateJob(jobId, {
+        step: `Crawling (${crawledPages.length}/${maxPages}): ${item.url}`,
+        currentPage: crawledPages.length,
+        totalPages: Math.min(maxPages, crawledPages.length + queue.length),
+      });
 
-      // Remove <base> tag so relative paths resolve locally
+      const $ = cheerio.load(renderedHtml);
       $('base').remove();
 
-      // Discover internal links if depth < maxDepth
       if (item.depth < maxDepth) {
         $('a[href]').each((_, el) => {
-          const href = $(el).attr('href');
-          if (isSkippableRef(href)) return;
-          const nextUrl = normalizePageUrl(href, finalUrl);
-          if (!nextUrl) return;
-          if (enqueued.has(nextUrl)) return;
-
-          const nextHost = new URL(nextUrl).hostname.toLowerCase();
-          const startHost = parsedStart.hostname.toLowerCase();
-          if (sameDomainOnly && nextHost !== startHost) return;
-
-          // Skip obvious non-HTML binary links
-          const ext = path.posix.extname(new URL(nextUrl).pathname).toLowerCase();
-          if (
-            ext &&
-            !['.html', '.htm', '.php', '.asp', '.aspx', '.jsp', ''].includes(ext)
-          ) {
-            return;
-          }
-
-          enqueued.add(nextUrl);
-          queue.push({ url: nextUrl, depth: item.depth + 1 });
+          maybeEnqueueLink($(el).attr('href'), finalUrl, item.depth + 1);
         });
       }
 
-      // Collect & download assets for this page
-      updateJob(jobId, {
-        step: `Downloading assets for page ${pageNum}...`,
-      });
-
       const assetTasks = [];
 
-      // Stylesheets
       $('link[rel="stylesheet"][href]').each((_, el) => {
         const href = $(el).attr('href');
         if (isSkippableRef(href)) return;
@@ -525,7 +560,6 @@ export async function runCloneJob(job) {
         });
       });
 
-      // Icons / Favicons
       $('link[rel*="icon"][href]').each((_, el) => {
         const href = $(el).attr('href');
         if (isSkippableRef(href)) return;
@@ -538,7 +572,6 @@ export async function runCloneJob(job) {
         });
       });
 
-      // Preload fonts/styles/scripts
       $('link[rel="preload"][href]').each((_, el) => {
         const href = $(el).attr('href');
         const asAttr = ($(el).attr('as') || '').toLowerCase();
@@ -561,7 +594,6 @@ export async function runCloneJob(job) {
         });
       });
 
-      // Scripts
       $('script[src]').each((_, el) => {
         const src = $(el).attr('src');
         if (isSkippableRef(src)) return;
@@ -575,7 +607,6 @@ export async function runCloneJob(job) {
         });
       });
 
-      // Images, sources, video posters
       $('img[src], source[src]').each((_, el) => {
         const src = $(el).attr('src');
         if (isSkippableRef(src)) return;
@@ -625,7 +656,6 @@ export async function runCloneJob(job) {
         });
       });
 
-      // Inline <style> blocks
       $('style').each((_, el) => {
         const cssContent = $(el).html();
         if (!cssContent || !cssContent.trim()) return;
@@ -635,7 +665,6 @@ export async function runCloneJob(job) {
         });
       });
 
-      // Inline style="..." attributes
       $('[style]').each((_, el) => {
         const styleVal = $(el).attr('style');
         if (!styleVal || !styleVal.includes('url(')) return;
@@ -647,13 +676,8 @@ export async function runCloneJob(job) {
 
       await mapWithConcurrency(assetTasks, ASSET_CONCURRENCY, (task) => task());
 
-      crawledPages.push({
-        url: item.url,
-        finalUrl,
-        localPath,
-        title: pageTitle,
-        $,
-      });
+      // Write HTML to disk immediately so Cheerio DOM can be garbage-collected
+      await writeLocalFile(localPath, $.html());
 
       updateJob(jobId, {
         pages: crawledPages.map((p) => ({
@@ -664,21 +688,66 @@ export async function runCloneJob(job) {
       });
     }
 
-    // Final pass: rewrite <a href> links to local pages and write HTML files
-    updateJob(jobId, { step: 'Rewriting internal links and saving HTML...' });
-    for (const p of crawledPages) {
-      p.$('a[href]').each((_, el) => {
-        const href = p.$(el).attr('href');
+    // 1. Process root page first so we discover initial links & fail fast if unreachable
+    const rootItem = queue.shift();
+    await processPageItem(rootItem, true);
+    if (fatalRootError) {
+      throw fatalRootError;
+    }
+
+    // 2. Process remaining pages concurrently with PAGE_CONCURRENCY workers
+    async function crawlWorker() {
+      while (queue.length > 0 && crawledPages.length < maxPages) {
+        const nextItem = queue.shift();
+        if (!nextItem) break;
+        activeWorkers += 1;
+        try {
+          await processPageItem(nextItem, false);
+        } finally {
+          activeWorkers -= 1;
+        }
+      }
+    }
+
+    // Keep spawning workers while queue refills from discovered links
+    while (queue.length > 0 && crawledPages.length < maxPages) {
+      const batchWorkers = Array.from(
+        { length: Math.min(PAGE_CONCURRENCY, queue.length) },
+        () => crawlWorker()
+      );
+      await Promise.all(batchWorkers);
+    }
+
+    // Close browser early to free RAM before link-rewriting & file tree build
+    await browser.close().catch(() => {});
+    browser = null;
+
+    // 3. Final pass: rewrite <a href> links across all saved HTML files (streaming one by one)
+    updateJob(jobId, {
+      step: `Rewriting internal links across ${crawledPages.length} page(s)...`,
+    });
+
+    await mapWithConcurrency(crawledPages, 8, async (p) => {
+      const fullPath = path.join(outputDir, p.localPath);
+      const html = await fs.readFile(fullPath, 'utf8');
+      const $ = cheerio.load(html);
+      let changed = false;
+
+      $('a[href]').each((_, el) => {
+        const href = $(el).attr('href');
         if (isSkippableRef(href)) return;
         const targetNorm = normalizePageUrl(href, p.finalUrl);
         if (targetNorm && pageUrlToLocalPath.has(targetNorm)) {
           const targetLocal = pageUrlToLocalPath.get(targetNorm);
-          p.$(el).attr('href', getRelativePath(p.localPath, targetLocal));
+          $(el).attr('href', getRelativePath(p.localPath, targetLocal));
+          changed = true;
         }
       });
 
-      await writeLocalFile(p.localPath, p.$.html());
-    }
+      if (changed) {
+        await fs.writeFile(fullPath, $.html(), 'utf8');
+      }
+    });
 
     const fileTree = await buildFileTree(outputDir);
     updateJob(jobId, {

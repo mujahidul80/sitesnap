@@ -44,8 +44,8 @@ router.post('/', async (req, res) => {
     return res.status(400).json({ error: err.message });
   }
 
-  const parsedDepth = Math.min(3, Math.max(1, Number(depth) || 1));
-  const parsedMaxPages = Math.min(30, Math.max(1, Number(maxPages) || 10));
+  const parsedDepth = Math.min(10, Math.max(1, Number(depth) || 1));
+  const parsedMaxPages = Math.min(1000, Math.max(1, Number(maxPages) || 10));
 
   const job = createJob({
     url: normalizedInput,
