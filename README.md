@@ -4,6 +4,7 @@
 
 **Clone any public website into a clean, offline-capable frontend bundle with live preview and ZIP export.**
 
+[![Live Demo](https://img.shields.io/badge/Live_Demo-sitesnap--taupe.vercel.app-6366F1?style=for-the-badge&logo=vercel&logoColor=white)](https://sitesnap-taupe.vercel.app/)
 [![Node.js](https://img.shields.io/badge/Node.js-20%2B-339933?style=for-the-badge&logo=nodedotjs&logoColor=white)](https://nodejs.org/)
 [![React](https://img.shields.io/badge/React-19-61DAFB?style=for-the-badge&logo=react&logoColor=black)](https://react.dev/)
 [![Tailwind CSS](https://img.shields.io/badge/Tailwind_CSS-4-06B6D4?style=for-the-badge&logo=tailwindcss&logoColor=white)](https://tailwindcss.com/)
