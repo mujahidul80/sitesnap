@@ -1,0 +1,5 @@
+node_modules/
+client/dist/
+server/tmp-clones/
+.DS_Store
+*.log
