@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url';
 import cors from 'cors';
 import express from 'express';
 import rateLimit from 'express-rate-limit';
+import checkRoutes from './routes/check.js';
 import cloneRoutes from './routes/clone.js';
 import {
   CLONES_ROOT,
@@ -37,6 +38,7 @@ app.get('/api/health', (_req, res) => {
 });
 
 app.use('/api/clone', cloneLimiter, cloneRoutes);
+app.use('/api/check', cloneLimiter, checkRoutes);
 
 // Serve cloned sites for sandboxed live preview
 app.use(

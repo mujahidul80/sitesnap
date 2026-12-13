@@ -7,12 +7,14 @@ import {
   Globe,
   Loader2,
   ShieldAlert,
+  ShieldCheck,
   Sparkles,
 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import CodeViewer from './components/CodeViewer.jsx';
 import FileTree from './components/FileTree.jsx';
 import LivePreview from './components/LivePreview.jsx';
+import SiteChecker from './components/SiteChecker.jsx';
 
 function validateUrlInput(raw) {
   const trimmed = raw.trim();
@@ -38,6 +40,7 @@ function validateUrlInput(raw) {
 }
 
 export default function App() {
+  const [appMode, setAppMode] = useState('cloner'); // 'cloner' | 'checker'
   const [url, setUrl] = useState('');
   const [depth, setDepth] = useState(1);
   const [maxPages, setMaxPages] = useState(10);
@@ -185,15 +188,48 @@ export default function App() {
             </div>
           </div>
 
-          <div className="flex items-center gap-2 rounded-full border border-amber-500/30 bg-amber-500/10 px-3 py-1 text-xs text-amber-200">
-            <ShieldAlert className="h-3.5 w-3.5 shrink-0 text-amber-400" />
-            <span>Only clone sites you own or have permission to copy.</span>
+          <div className="flex flex-wrap items-center gap-3">
+            <div className="inline-flex rounded-xl border border-slate-800 bg-slate-900 p-1">
+              <button
+                type="button"
+                onClick={() => setAppMode('cloner')}
+                className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition-colors ${
+                  appMode === 'cloner'
+                    ? 'bg-indigo-600 text-white'
+                    : 'text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                <Sparkles className="h-3.5 w-3.5" />
+                Site Cloner
+              </button>
+              <button
+                type="button"
+                onClick={() => setAppMode('checker')}
+                className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition-colors ${
+                  appMode === 'checker'
+                    ? 'bg-emerald-600 text-white'
+                    : 'text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                <ShieldCheck className="h-3.5 w-3.5" />
+                Problem Checker (বাংলা)
+              </button>
+            </div>
+
+            <div className="hidden lg:flex items-center gap-2 rounded-full border border-amber-500/30 bg-amber-500/10 px-3 py-1 text-xs text-amber-200">
+              <ShieldAlert className="h-3.5 w-3.5 shrink-0 text-amber-400" />
+              <span>Only clone sites you own or have permission to copy.</span>
+            </div>
           </div>
         </div>
       </header>
 
       {/* Main Content */}
       <main className="mx-auto flex w-full max-w-7xl flex-1 flex-col gap-5 px-4 py-5 sm:px-6">
+        {appMode === 'checker' ? (
+          <SiteChecker />
+        ) : (
+          <>
         {/* Clone Configuration Form */}
         <section className="rounded-2xl border border-slate-800 bg-slate-900/60 p-4 sm:p-5 shadow-lg">
           <form onSubmit={handleStartClone} className="space-y-4">
@@ -439,6 +475,8 @@ export default function App() {
               </div>
             </div>
           </section>
+        )}
+          </>
         )}
       </main>
     </div>
