@@ -86,7 +86,12 @@ npm start
 
 ---
 
-<div align="center">
-  <sub>Built with ❤️ by <strong>Md Mujahidul Islam</strong></sub>
-</div>
+## 👨‍💻 Author & Support
+
+- **Developer:** Mujahidul Islam ([@mujahidul80](https://github.com/mujahidul80))
+- **WhatsApp:** [Chat on WhatsApp](https://wa.me/8801571432927)
+- **Website / Blog:** [mujahidulib.blogspot.com](https://mujahidulib.blogspot.com/)
+- **Live Demo:** [sitesnap-taupe.vercel.app](https://sitesnap-taupe.vercel.app/)
+- **Repository:** [mujahidul80/sitesnap](https://github.com/mujahidul80/sitesnap)
+
 
