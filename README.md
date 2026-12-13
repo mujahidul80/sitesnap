@@ -1,67 +1,84 @@
-# Site Cloner
+<div align="center">
 
-A full-stack web application that lets you enter the URL of a public website and generate a clean, offline-capable copy of its frontend (`HTML`, `CSS`, `JS`, `images`, `fonts`), complete with a sandboxed live preview, file tree & code viewer, and ZIP export.
+# ⚡ SiteSnap
 
-> **Disclaimer:** Only clone sites you own or have permission to copy.
+**Clone any public website into a clean, offline-capable frontend bundle with live preview and ZIP export.**
 
-## Tech Stack
+[![Node.js](https://img.shields.io/badge/Node.js-20%2B-339933?style=for-the-badge&logo=nodedotjs&logoColor=white)](https://nodejs.org/)
+[![React](https://img.shields.io/badge/React-19-61DAFB?style=for-the-badge&logo=react&logoColor=black)](https://react.dev/)
+[![Tailwind CSS](https://img.shields.io/badge/Tailwind_CSS-4-06B6D4?style=for-the-badge&logo=tailwindcss&logoColor=white)](https://tailwindcss.com/)
+[![Playwright](https://img.shields.io/badge/Playwright-Chromium-2EAD33?style=for-the-badge&logo=playwright&logoColor=white)](https://playwright.dev/)
+[![Express](https://img.shields.io/badge/Express-4-000000?style=for-the-badge&logo=express&logoColor=white)](https://expressjs.com/)
 
-- **Frontend:** React, Vite, Tailwind CSS, Lucide Icons
-- **Backend:** Node.js, Express
-- **Rendering & Fetching:** Playwright (headless Chromium)
-- **HTML Parsing & Rewriting:** Cheerio
-- **ZIP Packaging:** Archiver
+> ⚠️ **Disclaimer:** Only clone sites you own or have permission to copy.
 
-## Project Structure
+</div>
 
-```text
-├── package.json              # Root scripts (npm run dev starts client + server)
-├── client/                   # React + Vite + Tailwind CSS frontend
-│   ├── src/
-│   │   ├── components/
-│   │   │   ├── CodeViewer.jsx
-│   │   │   ├── FileTree.jsx
-│   │   │   └── LivePreview.jsx
-│   │   ├── App.jsx
-│   │   └── main.jsx
-│   └── vite.config.js        # Proxies /api and /preview to backend
-└── server/                   # Node.js + Express backend
-    └── src/
-        ├── routes/clone.js   # Clone API, SSE progress stream, file & ZIP endpoints
-        ├── services/
-        │   ├── cloner.js     # Playwright + Cheerio crawler & asset rewriter
-        │   └── jobManager.js # Job state, SSE broadcasting, 1-hour temp cleanup
-        ├── utils/
-        │   ├── robots.js     # robots.txt parser and checker
-        │   └── ssrf.js       # SSRF protection (blocks localhost, private IPs, DNS checks)
-        └── index.js
+---
+
+## ✨ Features
+
+- **JavaScript-Rendered Capture:** Uses Playwright (headless Chromium) and waits for network idle so React, Vue, and SPA sites are captured after hydration.
+- **Full Asset Extraction:** Downloads CSS (including recursive `@import` and `url()` references), JS, images, fonts, and favicons.
+- **Offline-Ready Path Rewriting:** Rewrites all internal links and asset URLs to relative local paths organized cleanly:
+  ```text
+  /index.html
+  /pages/*.html
+  /css/
+  /js/
+  /images/
+  /fonts/
+  ```
+- **Multi-Page Crawler:** Configurable crawl depth (`1–3`), max pages (default `10`), and same-domain-only toggle with duplicate avoidance.
+- **Live Sandboxed Preview:** Inspect cloned pages in an isolated `<iframe>` with a page switcher dropdown and Desktop / Tablet / Mobile viewport toggles.
+- **File Tree & Code Viewer:** Browse the generated folder structure and inspect HTML, CSS, and JS source files directly in the browser.
+- **Real-Time Progress (SSE):** Live step-by-step updates (`Fetching page 3/10`, `Downloading assets`, etc.).
+- **1-Click ZIP Export:** Package and download the entire offline-ready site as a `.zip` archive.
+
+---
+
+## 🛡️ Safety & Ethics
+
+- **SSRF Protection:** Blocks `localhost`, `.local` / `.internal` hostnames, private/reserved IPv4 & IPv6 ranges, cloud metadata IPs, and validates resolved DNS records on initial requests and redirects.
+- **`robots.txt` Compliance:** Checks `robots.txt` before crawling and displays a clear notice if a site or path disallows crawling.
+- **Rate Limiting & Timeouts:** Protects the server against abuse with IP rate limiting and per-request timeouts.
+- **Auto-Cleanup:** Automatically deletes temporary clone files after **1 hour**.
+
+---
+
+## 🧱 Tech Stack
+
+| Layer | Technology |
+| :--- | :--- |
+| **Frontend** | React 19, Vite 6, Tailwind CSS 4, Lucide Icons |
+| **Backend** | Node.js, Express, `express-rate-limit` |
+| **Browser Engine** | Playwright (Headless Chromium) |
+| **HTML Parsing** | Cheerio |
+| **ZIP Packaging** | Archiver |
+
+---
+
+## 🚀 Getting Started
+
+### 1. Install Dependencies
+```bash
+npm run install:all
 ```
 
-## Setup & Installation
+### 2. Install Playwright Chromium
+```bash
+npx --prefix server playwright install chromium
+```
 
-1. **Install dependencies** (root, server, and client):
-   ```bash
-   npm run install:all
-   ```
-
-2. **Install Playwright Chromium browser** (if not already installed):
-   ```bash
-   npx --prefix server playwright install chromium
-   ```
-
-## Running the App
-
-Start both the backend server (`http://localhost:3001`) and the frontend dev server (`http://localhost:5173`) with a single command:
-
+### 3. Run in Development
+Start both the backend (`http://localhost:3001`) and frontend (`http://localhost:5173`) with a single command:
 ```bash
 npm run dev
 ```
 
-Then open [http://localhost:5173](http://localhost:5173) in your browser.
-
-## Safety & Ethics Features
-
-- **SSRF Protection:** Blocks `localhost`, `.local`/`.internal` hostnames, private IPv4/IPv6 ranges, cloud metadata IPs, and validates resolved DNS addresses on both initial requests and redirects.
-- **Rate Limiting & Timeouts:** Limits clone requests per IP and enforces per-page and per-asset timeouts.
-- **robots.txt Compliance:** Checks `robots.txt` before crawling and displays a notice if a site or path disallows crawling.
-- **Auto-Cleanup:** Temporary cloned files in `server/tmp-clones/` are automatically deleted after 1 hour.
+### 4. Production / Docker Deploy
+Includes a ready-to-use [`Dockerfile`](Dockerfile) and [`render.yaml`](render.yaml) for **Render**, **Railway**, or **Fly.io**:
+```bash
+npm run build
+npm start
+```
