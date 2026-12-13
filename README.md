@@ -83,3 +83,10 @@ Includes a ready-to-use [`Dockerfile`](Dockerfile) and [`render.yaml`](render.ya
 npm run build
 npm start
 ```
+
+---
+
+<div align="center">
+  <sub>Built with ❤️ by <strong>Md Mujahidul Islam</strong></sub>
+</div>
+
