@@ -490,3 +490,260 @@ export async function analyzeWebsite(rawUrl) {
     }
   }
 }
+
+function escapeHtml(str) {
+  return String(str || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+/**
+ * Renders a styled Bangla audit report into a clean A4 PDF buffer via Playwright.
+ */
+export async function generateReportPdf(report) {
+  const scoreColor =
+    report.score >= 85
+      ? '#10b981'
+      : report.score >= 65
+        ? '#0ea5e9'
+        : report.score >= 45
+          ? '#f59e0b'
+          : '#f43f5e';
+
+  const categoriesHtml = (report.categories || [])
+    .map((cat) => {
+      const issuesHtml =
+        !cat.issues || cat.issues.length === 0
+          ? `<div class="ok-box">✅ এই বিভাগে কোনো সমস্যা পাওয়া যায়নি।</div>`
+          : cat.issues
+              .map((issue) => {
+                const sevClass =
+                  issue.severity === 'critical'
+                    ? 'sev-critical'
+                    : issue.severity === 'warning'
+                      ? 'sev-warning'
+                      : 'sev-info';
+                const sevLabel =
+                  issue.severity === 'critical'
+                    ? 'গুরুতর'
+                    : issue.severity === 'warning'
+                      ? 'সতর্কতা'
+                      : 'তথ্য';
+                return `
+                  <div class="issue ${sevClass}">
+                    <div class="issue-head">
+                      <span class="issue-title">${escapeHtml(issue.title)}</span>
+                      <span class="badge">${sevLabel}</span>
+                    </div>
+                    <p class="issue-desc">${escapeHtml(issue.description)}</p>
+                    ${
+                      issue.fix
+                        ? `<p class="issue-fix"><strong>সমাধান:</strong> ${escapeHtml(issue.fix)}</p>`
+                        : ''
+                    }
+                  </div>`;
+              })
+              .join('');
+
+      return `
+        <div class="category">
+          <h3>${escapeHtml(cat.title)} <span>(${cat.issues?.length || 0}টি)</span></h3>
+          ${issuesHtml}
+        </div>`;
+    })
+    .join('');
+
+  const html = `<!doctype html>
+<html lang="bn">
+<head>
+<meta charset="utf-8" />
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link href="https://fonts.googleapis.com/css2?family=Noto+Sans+Bengali:wght@400;600;700&display=swap" rel="stylesheet" />
+<style>
+  * { box-sizing: border-box; }
+  body {
+    font-family: 'Noto Sans Bengali', 'Segoe UI', Arial, sans-serif;
+    margin: 0;
+    padding: 28px 32px;
+    color: #0f172a;
+    background: #ffffff;
+    font-size: 12px;
+    line-height: 1.55;
+  }
+  .header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    border-bottom: 2px solid #e2e8f0;
+    padding-bottom: 14px;
+    margin-bottom: 18px;
+  }
+  .brand { font-size: 20px; font-weight: 700; color: #4f46e5; }
+  .subtitle { font-size: 11px; color: #64748b; margin-top: 2px; }
+  .meta { text-align: right; font-size: 11px; color: #475569; }
+  .score-card {
+    display: flex;
+    gap: 18px;
+    align-items: center;
+    background: #f8fafc;
+    border: 1px solid #e2e8f0;
+    border-radius: 12px;
+    padding: 16px;
+    margin-bottom: 16px;
+  }
+  .score-circle {
+    width: 78px;
+    height: 78px;
+    border-radius: 14px;
+    background: ${scoreColor};
+    color: #ffffff;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+  }
+  .score-num { font-size: 26px; font-weight: 700; line-height: 1; }
+  .score-max { font-size: 10px; opacity: 0.9; margin-top: 3px; }
+  .grade { font-size: 16px; font-weight: 700; color: #0f172a; margin-bottom: 4px; }
+  .summary { margin: 0; color: #334155; font-size: 12px; }
+  .metrics {
+    display: grid;
+    grid-template-columns: repeat(5, 1fr);
+    gap: 10px;
+    margin-bottom: 20px;
+  }
+  .metric {
+    background: #f8fafc;
+    border: 1px solid #e2e8f0;
+    border-radius: 8px;
+    padding: 8px 10px;
+    text-align: center;
+  }
+  .metric-label { font-size: 10px; color: #64748b; }
+  .metric-val { font-size: 14px; font-weight: 700; color: #0f172a; margin-top: 2px; }
+  .category { margin-bottom: 16px; page-break-inside: avoid; }
+  .category h3 {
+    font-size: 13.5px;
+    font-weight: 700;
+    color: #1e293b;
+    border-bottom: 1px solid #e2e8f0;
+    padding-bottom: 5px;
+    margin: 0 0 10px 0;
+  }
+  .category h3 span { font-weight: 400; color: #64748b; font-size: 11px; }
+  .ok-box {
+    background: #ecfdf5;
+    border: 1px solid #a7f3d0;
+    color: #065f46;
+    border-radius: 8px;
+    padding: 8px 12px;
+    font-size: 11.5px;
+  }
+  .issue {
+    border-radius: 8px;
+    padding: 9px 12px;
+    margin-bottom: 8px;
+    border: 1px solid #e2e8f0;
+    page-break-inside: avoid;
+  }
+  .sev-critical { background: #fff1f2; border-color: #fecdd3; }
+  .sev-warning { background: #fffbeb; border-color: #fde68a; }
+  .sev-info { background: #f0f9ff; border-color: #bae6fd; }
+  .issue-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; }
+  .issue-title { font-weight: 700; font-size: 12px; color: #0f172a; }
+  .badge {
+    font-size: 10px;
+    font-weight: 600;
+    padding: 2px 7px;
+    border-radius: 999px;
+    background: #ffffff;
+    border: 1px solid #cbd5e1;
+    white-space: nowrap;
+  }
+  .issue-desc { margin: 4px 0 0 0; color: #334155; font-size: 11.5px; }
+  .issue-fix { margin: 4px 0 0 0; color: #065f46; font-size: 11.5px; }
+  .footer {
+    margin-top: 22px;
+    padding-top: 10px;
+    border-top: 1px solid #e2e8f0;
+    text-align: center;
+    font-size: 10.5px;
+    color: #64748b;
+  }
+</style>
+</head>
+<body>
+  <div class="header">
+    <div>
+      <div class="brand">⚡ SiteSnap — ওয়েবসাইট অডিট রিপোর্ট</div>
+      <div class="subtitle">টার্গেট URL: ${escapeHtml(report.finalUrl)}</div>
+    </div>
+    <div class="meta">
+      <div>তারিখ: ${escapeHtml(new Date(report.checkedAt || Date.now()).toLocaleString('bn-BD'))}</div>
+      <div>গুরুতর: ${report.counts?.critical || 0} | সতর্কতা: ${report.counts?.warning || 0} | তথ্য: ${report.counts?.info || 0}</div>
+    </div>
+  </div>
+
+  <div class="score-card">
+    <div class="score-circle">
+      <div class="score-num">${report.score}</div>
+      <div class="score-max">/ 100</div>
+    </div>
+    <div>
+      <div class="grade">${escapeHtml(report.grade?.label)}</div>
+      <p class="summary">${escapeHtml(report.summary)}</p>
+    </div>
+  </div>
+
+  <div class="metrics">
+    <div class="metric">
+      <div class="metric-label">লোড সময়</div>
+      <div class="metric-val">${((report.metrics?.loadTimeMs || 0) / 1000).toFixed(2)}s</div>
+    </div>
+    <div class="metric">
+      <div class="metric-label">মোট রিকোয়েস্ট</div>
+      <div class="metric-val">${report.metrics?.totalRequests || 0}</div>
+    </div>
+    <div class="metric">
+      <div class="metric-label">ব্যর্থ ফাইল</div>
+      <div class="metric-val">${report.metrics?.failedRequests || 0}</div>
+    </div>
+    <div class="metric">
+      <div class="metric-label">JS/কনসোল এরর</div>
+      <div class="metric-val">${report.metrics?.consoleErrors || 0}</div>
+    </div>
+    <div class="metric">
+      <div class="metric-label">ভাঙা লিংক</div>
+      <div class="metric-val">${report.metrics?.brokenLinks || 0}</div>
+    </div>
+  </div>
+
+  ${categoriesHtml}
+
+  <div class="footer">
+    Generated by SiteSnap • Developer: Mujahidul Islam (github.com/mujahidul80)
+  </div>
+</body>
+</html>`;
+
+  let browser;
+  try {
+    browser = await chromium.launch({ headless: true });
+    const page = await browser.newPage();
+    await page.setContent(html, { waitUntil: 'networkidle' }).catch(() => {});
+    const pdfBuffer = await page.pdf({
+      format: 'A4',
+      printBackground: true,
+      margin: { top: '12mm', bottom: '12mm', left: '10mm', right: '10mm' },
+    });
+    return pdfBuffer;
+  } finally {
+    if (browser) {
+      await browser.close().catch(() => {});
+    }
+  }
+}

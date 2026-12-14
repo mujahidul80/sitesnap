@@ -6,6 +6,7 @@ import express from 'express';
 import rateLimit from 'express-rate-limit';
 import checkRoutes from './routes/check.js';
 import cloneRoutes from './routes/clone.js';
+import toolsRoutes from './routes/tools.js';
 import {
   CLONES_ROOT,
   cleanupExpiredClones,
@@ -39,6 +40,7 @@ app.get('/api/health', (_req, res) => {
 
 app.use('/api/clone', cloneLimiter, cloneRoutes);
 app.use('/api/check', cloneLimiter, checkRoutes);
+app.use('/api/tools', cloneLimiter, toolsRoutes);
 
 // Serve cloned sites for sandboxed live preview
 app.use(

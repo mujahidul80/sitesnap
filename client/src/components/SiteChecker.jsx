@@ -45,6 +45,7 @@ export default function SiteChecker() {
   const [error, setError] = useState('');
   const [report, setReport] = useState(null);
   const [copied, setCopied] = useState(false);
+  const [pdfLoading, setPdfLoading] = useState(false);
 
   const handleCheck = async (e) => {
     e.preventDefault();
@@ -104,6 +105,40 @@ export default function SiteChecker() {
     a.download = `site-report-${host}.md`;
     a.click();
     URL.revokeObjectURL(a.href);
+  };
+
+  const handleDownloadPdf = async () => {
+    if (!report) return;
+    setPdfLoading(true);
+    try {
+      const res = await fetch('/api/check/pdf', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(report),
+      });
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        setError(data.error || 'PDF ডাউনলোড করতে সমস্যা হয়েছে।');
+        return;
+      }
+      const blob = await res.blob();
+      const urlObj = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = urlObj;
+      let host = 'site';
+      try {
+        host = new URL(report.finalUrl).hostname.replace(/[^a-zA-Z0-9.-]/g, '_');
+      } catch {
+        // fallback
+      }
+      a.download = `sitesnap-report-${host}.pdf`;
+      a.click();
+      URL.revokeObjectURL(urlObj);
+    } catch {
+      setError('PDF তৈরি করতে সার্ভারের সাথে সংযোগ করা যায়নি।');
+    } finally {
+      setPdfLoading(false);
+    }
   };
 
   return (
@@ -209,10 +244,28 @@ export default function SiteChecker() {
                 <button
                   type="button"
                   onClick={handleDownloadReport}
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3 py-2 text-xs font-medium text-white hover:bg-indigo-500 transition-colors"
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-800 px-3 py-2 text-xs font-medium text-slate-200 hover:bg-slate-700 transition-colors"
                 >
                   <Download className="h-3.5 w-3.5" />
-                  রিপোর্ট ডাউনলোড (.md)
+                  Markdown (.md)
+                </button>
+                <button
+                  type="button"
+                  onClick={handleDownloadPdf}
+                  disabled={pdfLoading}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3 py-2 text-xs font-medium text-white hover:bg-indigo-500 disabled:opacity-60 transition-colors"
+                >
+                  {pdfLoading ? (
+                    <>
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      PDF তৈরি হচ্ছে...
+                    </>
+                  ) : (
+                    <>
+                      <Download className="h-3.5 w-3.5" />
+                      PDF ডাউনলোড
+                    </>
+                  )}
                 </button>
               </div>
             </div>

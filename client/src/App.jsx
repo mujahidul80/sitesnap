@@ -1,11 +1,17 @@
 import {
   AlertTriangle,
+  Camera,
   Code2,
   Download,
   Eye,
+  FileText,
   FolderTree,
   Globe,
+  Image as ImageIcon,
   Loader2,
+  Map as MapIcon,
+  Palette,
+  Search,
   ShieldAlert,
   ShieldCheck,
   Sparkles,
@@ -15,6 +21,18 @@ import CodeViewer from './components/CodeViewer.jsx';
 import FileTree from './components/FileTree.jsx';
 import LivePreview from './components/LivePreview.jsx';
 import SiteChecker from './components/SiteChecker.jsx';
+import WebToolsPanel from './components/WebToolsPanel.jsx';
+
+const NAV_TOOLS = [
+  { id: 'cloner', label: 'Site Cloner', icon: Sparkles, activeClass: 'bg-indigo-600 text-white' },
+  { id: 'checker', label: 'Problem Checker (বাংলা)', icon: ShieldCheck, activeClass: 'bg-emerald-600 text-white' },
+  { id: 'capture', label: 'Screenshot & PDF', icon: Camera, activeClass: 'bg-indigo-600 text-white' },
+  { id: 'brand', label: 'Brand & Tech', icon: Palette, activeClass: 'bg-indigo-600 text-white' },
+  { id: 'media', label: 'Media & SVG', icon: ImageIcon, activeClass: 'bg-indigo-600 text-white' },
+  { id: 'seo', label: 'SEO & Social', icon: Search, activeClass: 'bg-indigo-600 text-white' },
+  { id: 'sitemap', label: 'Sitemap & Links', icon: MapIcon, activeClass: 'bg-indigo-600 text-white' },
+  { id: 'markdown', label: 'Web to Markdown', icon: FileText, activeClass: 'bg-indigo-600 text-white' },
+];
 
 function validateUrlInput(raw) {
   const trimmed = raw.trim();
@@ -180,46 +198,42 @@ export default function App() {
             </div>
             <div>
               <h1 className="text-base font-semibold tracking-tight text-white">
-                Site Cloner
+                SiteSnap
               </h1>
               <p className="text-xs text-slate-400">
-                Offline frontend archiver with live preview &amp; ZIP export
+                All-in-one website cloner, Bangla auditor &amp; web toolkit
               </p>
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-3">
-            <div className="inline-flex rounded-xl border border-slate-800 bg-slate-900 p-1">
-              <button
-                type="button"
-                onClick={() => setAppMode('cloner')}
-                className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition-colors ${
-                  appMode === 'cloner'
-                    ? 'bg-indigo-600 text-white'
-                    : 'text-slate-400 hover:text-slate-200'
-                }`}
-              >
-                <Sparkles className="h-3.5 w-3.5" />
-                Site Cloner
-              </button>
-              <button
-                type="button"
-                onClick={() => setAppMode('checker')}
-                className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition-colors ${
-                  appMode === 'checker'
-                    ? 'bg-emerald-600 text-white'
-                    : 'text-slate-400 hover:text-slate-200'
-                }`}
-              >
-                <ShieldCheck className="h-3.5 w-3.5" />
-                Problem Checker (বাংলা)
-              </button>
-            </div>
+          <div className="flex items-center gap-2 rounded-full border border-amber-500/30 bg-amber-500/10 px-3 py-1 text-xs text-amber-200">
+            <ShieldAlert className="h-3.5 w-3.5 shrink-0 text-amber-400" />
+            <span>Only clone sites you own or have permission to copy.</span>
+          </div>
+        </div>
 
-            <div className="hidden lg:flex items-center gap-2 rounded-full border border-amber-500/30 bg-amber-500/10 px-3 py-1 text-xs text-amber-200">
-              <ShieldAlert className="h-3.5 w-3.5 shrink-0 text-amber-400" />
-              <span>Only clone sites you own or have permission to copy.</span>
-            </div>
+        {/* Tool Switcher Bar */}
+        <div className="border-t border-slate-800/70 bg-slate-950/60">
+          <div className="mx-auto flex max-w-7xl items-center gap-1.5 overflow-x-auto px-4 py-2 sm:px-6">
+            {NAV_TOOLS.map((t) => {
+              const Icon = t.icon;
+              const active = appMode === t.id;
+              return (
+                <button
+                  key={t.id}
+                  type="button"
+                  onClick={() => setAppMode(t.id)}
+                  className={`inline-flex shrink-0 items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition-colors ${
+                    active
+                      ? t.activeClass
+                      : 'text-slate-400 hover:bg-slate-900 hover:text-slate-200'
+                  }`}
+                >
+                  <Icon className="h-3.5 w-3.5" />
+                  {t.label}
+                </button>
+              );
+            })}
           </div>
         </div>
       </header>
@@ -228,6 +242,8 @@ export default function App() {
       <main className="mx-auto flex w-full max-w-7xl flex-1 flex-col gap-5 px-4 py-5 sm:px-6">
         {appMode === 'checker' ? (
           <SiteChecker />
+        ) : appMode !== 'cloner' ? (
+          <WebToolsPanel toolId={appMode} />
         ) : (
           <>
         {/* Clone Configuration Form */}
