@@ -1,8 +1,83 @@
+import dns from 'node:dns/promises';
+import tls from 'node:tls';
 import * as cheerio from 'cheerio';
 import { chromium } from 'playwright';
-import { validatePublicUrl } from '../utils/ssrf.js';
+import { safeFetch, validatePublicUrl } from '../utils/ssrf.js';
 
 const TIMEOUT_MS = 22000;
+
+async function getDnsInfo(hostname) {
+  const safeResolve = async (fn) => {
+    try {
+      return await fn();
+    } catch {
+      return [];
+    }
+  };
+
+  const [ipv4, ipv6, mx, ns, txt] = await Promise.all([
+    safeResolve(() => dns.resolve4(hostname)),
+    safeResolve(() => dns.resolve6(hostname)),
+    safeResolve(() => dns.resolveMx(hostname)),
+    safeResolve(() => dns.resolveNs(hostname)),
+    safeResolve(() => dns.resolveTxt(hostname)),
+  ]);
+
+  return {
+    ipv4,
+    ipv6,
+    mx: mx
+      .sort((a, b) => a.priority - b.priority)
+      .map((m) => `${m.exchange} (priority ${m.priority})`),
+    ns,
+    txt: txt.map((parts) => parts.join('')).slice(0, 12),
+  };
+}
+
+function getSslInfo(hostname, port = 443) {
+  return new Promise((resolve) => {
+    const socket = tls.connect(
+      { host: hostname, port, servername: hostname, rejectUnauthorized: false },
+      () => {
+        try {
+          const cert = socket.getPeerCertificate();
+          const protocol = socket.getProtocol();
+          const cipher = socket.getCipher();
+          socket.end();
+
+          if (!cert || !cert.subject) {
+            return resolve(null);
+          }
+
+          const validToMs = cert.valid_to ? Date.parse(cert.valid_to) : null;
+          const daysRemaining = validToMs
+            ? Math.ceil((validToMs - Date.now()) / (1000 * 60 * 60 * 24))
+            : null;
+
+          resolve({
+            authorized: socket.authorized,
+            subject: cert.subject?.CN || hostname,
+            issuer: cert.issuer?.O || cert.issuer?.CN || 'Unknown',
+            validFrom: cert.valid_from || null,
+            validTo: cert.valid_to || null,
+            daysRemaining,
+            protocol: protocol || null,
+            cipher: cipher?.name || null,
+          });
+        } catch {
+          socket.end();
+          resolve(null);
+        }
+      }
+    );
+
+    socket.setTimeout(5000, () => {
+      socket.destroy();
+      resolve(null);
+    });
+    socket.on('error', () => resolve(null));
+  });
+}
 
 export async function profileTechStack(rawUrl) {
   const parsed = await validatePublicUrl(rawUrl);
@@ -13,7 +88,7 @@ export async function profileTechStack(rawUrl) {
     browser = await chromium.launch({ headless: true });
     const context = await browser.newContext({
       userAgent:
-        'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36 SiteSnapProfiler/1.0',
+        'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36 SiteSnapProfiler/2.0',
       viewport: { width: 1440, height: 900 },
     });
 
@@ -39,20 +114,34 @@ export async function profileTechStack(rawUrl) {
 
     const page = await context.newPage();
     const requestUrls = [];
+    const resourceStats = { total: 0, scripts: 0, stylesheets: 0, images: 0, fonts: 0, xhr: 0 };
+
     page.on('request', (req) => {
       requestUrls.push(req.url());
+      resourceStats.total += 1;
+      const rt = req.resourceType();
+      if (rt === 'script') resourceStats.scripts += 1;
+      else if (rt === 'stylesheet') resourceStats.stylesheets += 1;
+      else if (rt === 'image') resourceStats.images += 1;
+      else if (rt === 'font') resourceStats.fonts += 1;
+      else if (rt === 'xhr' || rt === 'fetch') resourceStats.xhr += 1;
     });
 
+    const startMs = Date.now();
     const response = await page.goto(targetUrl, {
       waitUntil: 'domcontentloaded',
       timeout: TIMEOUT_MS,
     });
+    const domReadyMs = Date.now() - startMs;
+
     await page
       .waitForLoadState('networkidle', { timeout: 6000 })
       .catch(() => {});
-    await page.waitForTimeout(250);
+    const totalLoadMs = Date.now() - startMs;
+    await page.waitForTimeout(200);
 
     const finalUrl = page.url();
+    const finalParsed = new URL(finalUrl);
     const status = response ? response.status() : 0;
     const headers = response ? response.headers() : {};
     const cookies = await context.cookies().catch(() => []);
@@ -99,11 +188,27 @@ export async function profileTechStack(rawUrl) {
         gtag: Boolean(window.gtag || window.dataLayer),
         fbq: Boolean(window.fbq),
         stripe: Boolean(window.Stripe),
+        wordCount: (document.body?.innerText || '').trim().split(/\s+/).filter(Boolean).length,
+        linkCount: document.querySelectorAll('a[href]').length,
       };
     });
 
     await browser.close();
     browser = null;
+
+    // Fetch DNS, SSL, robots.txt & sitemap.xml in parallel
+    const [dnsInfo, sslInfo, robotsOk, sitemapOk] = await Promise.all([
+      getDnsInfo(finalParsed.hostname),
+      finalParsed.protocol === 'https:'
+        ? getSslInfo(finalParsed.hostname, Number(finalParsed.port) || 443)
+        : Promise.resolve(null),
+      safeFetch(`${finalParsed.origin}/robots.txt`, { timeoutMs: 4000 })
+        .then((r) => r.ok)
+        .catch(() => false),
+      safeFetch(`${finalParsed.origin}/sitemap.xml`, { timeoutMs: 4000 })
+        .then((r) => r.ok)
+        .catch(() => false),
+    ]);
 
     const $ = cheerio.load(html);
     const title = $('title').first().text().trim() || finalUrl;
@@ -196,7 +301,7 @@ export async function profileTechStack(rawUrl) {
     ) {
       const wpVer = generator.match(/WordPress\s+([\d.]+)/i)?.[1] || null;
       add('WordPress', 'CMS & E-Commerce', 100, 'HTML: wp-content / meta generator', wpVer);
-      add('PHP', 'Programming Languages', 90, 'Implied by WordPress');
+      add('PHP', 'Backend & Languages', 90, 'Implied by WordPress');
     }
     if (html.includes('woocommerce')) {
       add('WooCommerce', 'CMS & E-Commerce', 95, 'HTML: woocommerce assets');
@@ -284,7 +389,6 @@ export async function profileTechStack(rawUrl) {
       add('Cloudflare Turnstile', 'Payments & Security', 100, 'Script: turnstile');
     }
 
-    // Group by category
     const categoryMap = new Map();
     for (const item of detected) {
       if (!categoryMap.has(item.category)) {
@@ -298,21 +402,78 @@ export async function profileTechStack(rawUrl) {
       items: items.sort((a, b) => b.confidence - a.confidence),
     }));
 
+    // Third-party domains contacted
+    const thirdPartyDomains = [
+      ...new Set(
+        requestUrls
+          .map((u) => {
+            try {
+              const h = new URL(u).hostname;
+              return h !== finalParsed.hostname ? h : null;
+            } catch {
+              return null;
+            }
+          })
+          .filter(Boolean)
+      ),
+    ].sort();
+
+    // SEO & Meta
+    const seo = {
+      title,
+      description: $('meta[name="description"]').attr('content')?.trim() || '',
+      canonical: $('link[rel="canonical"]').attr('href')?.trim() || '',
+      robots: $('meta[name="robots"]').attr('content')?.trim() || '',
+      lang: $('html').attr('lang') || '',
+      viewport: $('meta[name="viewport"]').attr('content')?.trim() || '',
+      charset: $('meta[charset]').attr('charset') || '',
+      generator: generator || '',
+      ogTitle: $('meta[property="og:title"]').attr('content')?.trim() || '',
+      ogImage: $('meta[property="og:image"]').attr('content')?.trim() || '',
+      robotsTxt: robotsOk,
+      sitemapXml: sitemapOk,
+    };
+
+    // Security headers audit
+    const security = {
+      https: finalParsed.protocol === 'https:',
+      hsts: Boolean(headers['strict-transport-security']),
+      csp: Boolean(headers['content-security-policy']),
+      xFrameOptions: Boolean(headers['x-frame-options']),
+      xContentTypeOptions: Boolean(headers['x-content-type-options']),
+      referrerPolicy: Boolean(headers['referrer-policy']),
+    };
+
     return {
       finalUrl,
+      hostname: finalParsed.hostname,
       title,
       status,
       totalDetected: detected.length,
       categoryCount: categories.length,
       categories,
       technologies: detected,
-      headers: {
-        server: headers['server'] || null,
-        'x-powered-by': headers['x-powered-by'] || null,
-        'content-type': headers['content-type'] || null,
-        'cache-control': headers['cache-control'] || null,
-        'strict-transport-security': headers['strict-transport-security'] || null,
+      performance: {
+        domReadyMs,
+        totalLoadMs,
+        htmlSizeBytes: Buffer.byteLength(html, 'utf8'),
+        wordCount: domSignals.wordCount,
+        linkCount: domSignals.linkCount,
+        resources: resourceStats,
       },
+      dns: dnsInfo,
+      ssl: sslInfo,
+      seo,
+      security,
+      cookies: cookies.map((c) => ({
+        name: c.name,
+        domain: c.domain,
+        httpOnly: c.httpOnly,
+        secure: c.secure,
+        sameSite: c.sameSite,
+      })),
+      thirdPartyDomains,
+      headers,
       checkedAt: new Date().toISOString(),
     };
   } finally {
