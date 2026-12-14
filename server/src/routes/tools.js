@@ -1,6 +1,7 @@
 import path from 'node:path';
 import archiver from 'archiver';
 import express from 'express';
+import { profileTechStack } from '../services/techProfiler.js';
 import {
   capturePage,
   extractBrandAndTech,
@@ -146,6 +147,17 @@ router.post('/markdown', async (req, res) => {
     const url = normalizeInputUrl(req.body?.url);
     await validatePublicUrl(url);
     const data = await extractCleanMarkdown(url);
+    return res.json(data);
+  } catch (err) {
+    return res.status(400).json({ error: err.message });
+  }
+});
+
+router.post('/tech', async (req, res) => {
+  try {
+    const url = normalizeInputUrl(req.body?.url);
+    await validatePublicUrl(url);
+    const data = await profileTechStack(url);
     return res.json(data);
   } catch (err) {
     return res.status(400).json({ error: err.message });

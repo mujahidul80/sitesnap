@@ -2,6 +2,7 @@ import {
   AlertTriangle,
   Camera,
   Code2,
+  Cpu,
   Download,
   Eye,
   FileText,
@@ -21,11 +22,13 @@ import CodeViewer from './components/CodeViewer.jsx';
 import FileTree from './components/FileTree.jsx';
 import LivePreview from './components/LivePreview.jsx';
 import SiteChecker from './components/SiteChecker.jsx';
+import TechProfiler from './components/TechProfiler.jsx';
 import WebToolsPanel from './components/WebToolsPanel.jsx';
 
 const NAV_TOOLS = [
   { id: 'cloner', label: 'Site Cloner', icon: Sparkles, activeClass: 'bg-indigo-600 text-white' },
   { id: 'checker', label: 'Problem Checker (বাংলা)', icon: ShieldCheck, activeClass: 'bg-emerald-600 text-white' },
+  { id: 'tech', label: 'Tech Profiler', icon: Cpu, activeClass: 'bg-violet-600 text-white' },
   { id: 'capture', label: 'Screenshot & PDF', icon: Camera, activeClass: 'bg-indigo-600 text-white' },
   { id: 'brand', label: 'Brand & Tech', icon: Palette, activeClass: 'bg-indigo-600 text-white' },
   { id: 'media', label: 'Media & SVG', icon: ImageIcon, activeClass: 'bg-indigo-600 text-white' },
@@ -242,6 +245,8 @@ export default function App() {
       <main className="mx-auto flex w-full max-w-7xl flex-1 flex-col gap-5 px-4 py-5 sm:px-6">
         {appMode === 'checker' ? (
           <SiteChecker />
+        ) : appMode === 'tech' ? (
+          <TechProfiler />
         ) : appMode !== 'cloner' ? (
           <WebToolsPanel toolId={appMode} />
         ) : (
